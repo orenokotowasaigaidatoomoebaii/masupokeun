@@ -1,0 +1,60 @@
+name: Deploy to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build website
+        run: |
+          set -e
+          mkdir _site
+          rsync -a --exclude '.git' --exclude '.github' --exclude '_site' ./ _site/
+          test -f _site/index.html
+          # Password gate: inject gate.js into the page if present, so
+          # future index.html updates keep the gate automatically.
+          if [ -f gate.js ]; then
+            python3 - <<'PYEOF'
+          import hashlib, pathlib, re
+          p = pathlib.Path('_site/index.html')
+          html = p.read_text(encoding='utf-8')
+          if 'gate.js' not in html:
+              ver = hashlib.sha256(pathlib.Path('gate.js').read_bytes()).hexdigest()[:12]
+              html, n = re.subn(r'<head[^>]*>', lambda m: m.group(0) + f'\n<script src="gate.js?v={ver}"></script>', html, count=1)
+              assert n == 1
+              p.write_text(html, encoding='utf-8')
+          PYEOF
+          fi
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+        with:
+          enablement: true
+
+      - name: Upload website artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
